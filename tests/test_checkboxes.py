@@ -252,3 +252,112 @@ def test_the_rows_the_window_draws_carry_the_spawn_they_belong_to() -> None:
     rows = view.rows_for(plan, parse_settings({}), extras=False)
     assert len({row.key for row in rows}) == 1, "both rows are the same spawn"
     assert rows[0].key == events[0].cycle_key
+
+
+# ------------------------------------------------- what the key is made of
+def live_entry(game_id: str, event_id: str, name: str, start: int,
+               blocks: list[tuple[int, int]]) -> dict:  # noqa: ANN001
+    """One entry shaped like the live boss map: ``game_id`` is its position, ``event_id`` its id."""
+    return {
+        "game_id": game_id,
+        "event_id": event_id,
+        "special_enemy_type": name,
+        "special_enemy_amount": "1",
+        "boss_num": "1",
+        "event_type": "",
+        "start_time": str(start),
+        "end_time": str(start + 3600),
+        "locations": [[str(x), str(y)] for x, y in blocks],
+    }
+
+
+def test_a_spawn_keeps_its_tick_when_another_spawn_appears_above_it() -> None:
+    # Measured on the live boss map on 2026-10-23, during the Halloween event: one fetch
+    # apart, a ``3 x Six-Armed Bandit`` spawn was inserted at position 8 and every spawn
+    # after it slid one place. The payload's ``game_id`` is that position, not an identity,
+    # so a key built from it renamed live spawns. The fixture is the same slide one position
+    # long: the ticked ``6 x Bandits`` is at position 1, and after the insertion position 1
+    # is ``4 x Bandits`` - so with the old key the tick came off ``6 x Bandits`` (it came
+    # back) and landed on ``4 x Bandits``, a boss nobody pointed at.
+    START = 1792717860
+    bandits4 = ("573024", "4 x Bandits", [(1057, 1017)])
+    bandits6 = ("573048", "6 x Bandits", [(1056, 1017), (1057, 1016)])
+    before = {
+        "0": live_entry("0", *bandits4[:2], START, bandits4[2]),
+        "1": live_entry("1", *bandits6[:2], START, bandits6[2]),
+    }
+    after = {
+        "0": live_entry("0", "572648", "3 x Six-Armed Bandit", START + 1500, [(1040, 1000)]),
+        "1": live_entry("1", *bandits4[:2], START, bandits4[2]),
+        "2": live_entry("2", *bandits6[:2], START, bandits6[2]),
+    }
+
+    first = parse_bossmap(before, now=START + 60)
+    ticked = next(event for event in first if event.name == "6 x Bandits")
+    dismissed = Dismissed()
+    assert dismissed.hide(ticked.cycle_key, ticked.name) is True
+
+    second = parse_bossmap(after, now=START + 120)
+    moved = next(event for event in second if event.name == "6 x Bandits")
+    slid = next(event for event in second if event.name == "4 x Bandits")
+    assert moved.game_id != ticked.game_id, "the payload did slide; that is the point"
+    assert slid.game_id == ticked.game_id, "and it slid onto the ticked position"
+    assert moved.cycle_key == ticked.cycle_key, "the spawn is the same spawn"
+    assert slid.cycle_key != ticked.cycle_key, "the tick is not about the 4 x Bandits"
+
+    settings = parse_settings({"radius_blocks": 200})
+    assert dismissed.keep_only(event.cycle_key for event in second) == [], \
+        "still live, so still hidden"
+    plan = build_plan(second, PLAYER, settings, START + 120, dismissed=dismissed.keys())
+    assert [row.name for row in plan.rows] == ["3 x Six-Armed Bandit", "4 x Bandits"], \
+        "the spawn the player ticked is the one that went, and nothing else"
+
+
+def test_two_live_spawns_of_the_same_name_carry_different_event_ids() -> None:
+    # What makes an event_id a *spawn* id rather than a boss-species id, recorded live on
+    # 2026-10-23: the map carried two ``2 x Bandits`` spawns at once, same start time, ids
+    # 572767 and 572791. If they had shared an id, one tick would hide both - the same
+    # damage as the bug being fixed, in the other direction.
+    START = 1792717860
+    payload = {
+        "0": live_entry("0", "572767", "2 x Bandits", START, [(1013, 1000)]),
+        "1": live_entry("1", "572791", "2 x Bandits", START, [(1037, 1018)]),
+    }
+    events = parse_bossmap(payload, now=START + 60)
+    assert {event.event_id for event in events} == {"572767", "572791"}
+    assert len({event.cycle_key for event in events}) == 2, "same name, same start, two spawns"
+
+    dismissed = Dismissed()
+    dismissed.hide(events[0].cycle_key, events[0].name)
+    plan = build_plan(events, PLAYER, parse_settings({"radius_blocks": 200}), START + 60,
+                      dismissed=dismissed.keys())
+    assert [(row.name, row.block.x) for row in plan.rows] == [("2 x Bandits", 1037)]
+
+
+def test_the_key_is_the_event_id_rather_than_the_payload_position() -> None:
+    events = parse_bossmap({"0": live_entry("0", "573048", "6 x Bandits", 100, [(1057, 1017)])},
+                           now=200)
+    assert events[0].event_id == "573048"
+    assert events[0].cycle_key == ("573048", 100.0)
+
+
+def test_a_payload_without_a_usable_event_id_still_has_a_key() -> None:
+    # The hand-written payloads (and any future feed that drops the field) fall back to the
+    # position, so a tick still hides something rather than raising. ``"0"`` is this feed's
+    # "no value", and it must fall back too: a key of ``("0", start)`` shared by several
+    # spawns would hide all of them from one tick.
+    for event_id in (None, "", "  ", "0", 0, 0.0, True):
+        entry = live_entry("19", "573048", "6 x Bandits", 100, [(1057, 1017)])
+        entry["event_id"] = event_id
+        events = parse_bossmap({"0": entry}, now=200)
+        assert events[0].event_id == "", event_id
+        assert events[0].cycle_key == ("19", 100.0), event_id
+
+
+def test_an_event_id_is_normalised_whichever_shape_it_arrives_in() -> None:
+    # One id, one key: a string, a JSON number and a float that happens to be whole are the
+    # same spawn, so a tick survives a change of shape in the feed.
+    for shape in ("573048", 573048, 573048.0, " 573048 "):
+        entry = live_entry("0", "573048", "6 x Bandits", 100, [(1057, 1017)])
+        entry["event_id"] = shape
+        assert parse_bossmap({"0": entry}, now=200)[0].cycle_key == ("573048", 100.0), shape

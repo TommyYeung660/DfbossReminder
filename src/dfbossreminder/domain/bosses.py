@@ -14,6 +14,8 @@ that matter are:
 | ``event_type`` | ``"mission"`` for a mission, empty for a boss cycle |
 | ``start_time`` / ``end_time`` | unix seconds |
 | ``title`` | the mission's title, or empty |
+| ``event_id`` | the spawn's own id, stable for as long as the spawn lives |
+| ``game_id`` | **the payload position**, not an identity - see ``BossEvent.cycle_key`` |
 
 Nothing here guesses. An event whose ``end_time`` is in the past is dropped
 because the client no longer spawns it, and an entry whose fields are the wrong
@@ -147,6 +149,26 @@ def _to_float(value: object) -> float | None:
     return None
 
 
+def _to_id(value: object) -> str:
+    """A spawn id as text, or empty when the payload did not really publish one.
+
+    Numeric shapes are normalised because the same id must not become two keys: an id that
+    arrived as a JSON number, as a string, or as ``573048.0`` is the same spawn, and a tick
+    taken across a change of shape would otherwise land on nothing. ``True``/``False`` are
+    not ids (the same guard ``_to_int`` makes), and neither is ``0``: this feed writes
+    ``"0"`` where it has no value - ``special_enemy_type == "0"`` is not a name - so an id
+    of zero falls back to the position instead of making every zero-id spawn share one key,
+    which would hide several bosses from one tick.
+    """
+    number = _to_int(value)
+    if number is not None:
+        return "" if number == 0 else str(number)
+    if isinstance(value, str):
+        text = value.strip()
+        return "" if text in ("", "0") else text
+    return ""
+
+
 @dataclass(frozen=True)
 class BossEvent:
     """One boss spawn, as the boss map describes it."""
@@ -160,6 +182,10 @@ class BossEvent:
     boss_num: int = 0
     event_type: str = ""
     title: str = ""
+    # The spawn's own id, and the only field in the payload that identifies a spawn rather
+    # than a position in the payload (see ``cycle_key``). Empty in a payload that does not
+    # carry one, and in the hand-written test payloads.
+    event_id: str = ""
 
     @property
     def is_mission(self) -> bool:
@@ -170,18 +196,31 @@ class BossEvent:
         """What makes this spawn *this* spawn, rather than the next one.
 
         The box column hides a boss by this key, and the player's rule for that is that a
-        dismissal must not survive into the next cycle. So the key is the game's own entry
-        id **together with the cycle's start time**, which is what changes when the boss
-        spawns again.
+        dismissal must not survive into the next cycle. So the key is the spawn's own id
+        (``event_id``) **together with the cycle's start time**, which is what changes when
+        the boss spawns again.
 
-        Neither half alone is enough. The name is not an identity: the live map carries two
-        separate ``"2 x Bandits"`` events at once, in different places, so hiding by name
-        would take out a boss the player never pointed at. And the end time is not one
-        either: the map is a third party's feed and may extend a live window, which would
-        make a hidden boss reappear in the middle of its own cycle. The start time of a
-        spawn does not move while the spawn is live.
+        ``event_id`` rather than ``game_id``, because ``game_id`` is not an id: it is the
+        entry's **position in the payload**, and the payload is a list that is rebuilt all
+        the time. Measured on 2026-10-23 (the Halloween event), one fetch apart:
+
+            19 entries:  game_id 14 = "6 x Bandits" (event_id 573048, start 1792717860)
+            a "3 x Six-Armed Bandit" spawn is inserted at position 8
+            20 entries:  game_id 14 = "4 x Bandits", game_id 15 = "6 x Bandits" (573048)
+
+        Every spawn after an insertion point slides one place, so ``(game_id, start)``
+        renames live spawns: a tick taken before the slide landed on a *different* boss
+        (4 x Bandits vanished, 6 x Bandits came back) and the readout kept changing under
+        the player. ``event_id`` stayed 573048 through all of it; a spawn that respawns
+        gets a new ``event_id``, which is exactly the "back next cycle" rule.
+
+        ``game_id`` remains the fallback for a payload that carries no usable ``event_id``
+        (absent, empty, or the ``"0"`` this feed uses for "no value" elsewhere), so a
+        hand-written payload still has a key. Neither half of the pair is redundant:
+        the start time keeps the rule "the next cycle shows it again" even if an id were
+        ever reused, and the id keeps two live spawns of the same name apart.
         """
-        return (self.game_id, self.start)
+        return (self.event_id or self.game_id, self.start)
 
     @property
     def duration_minutes(self) -> float:
@@ -242,6 +281,10 @@ def parse_bossmap(
         amount = _to_int(raw.get("special_enemy_amount")) or 0
         boss_num = _to_int(raw.get("boss_num")) or 0
         title = raw.get("title") if isinstance(raw.get("title"), str) else ""
+        # The spawn's own id, which is what the box column keys on. ``game_id`` is only the
+        # entry's place in the payload: it is kept as the key's fallback and as the sort's
+        # last tie-break, and it is what the console's counts are read against.
+        event_id = _to_id(raw.get("event_id"))
         events.append(
             BossEvent(
                 game_id=str(raw.get("game_id", key)),
@@ -253,6 +296,7 @@ def parse_bossmap(
                 boss_num=boss_num,
                 event_type=event_type,
                 title=title,
+                event_id=event_id,
             )
         )
     events.sort(key=lambda event: (event.end, event.name, event.game_id))

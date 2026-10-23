@@ -526,7 +526,22 @@ map lists every block it can be at - the ``6 x Bandits`` the player pointed at h
 so hiding one line and leaving its siblings is not what was asked for, and the example they
 gave is exactly this case. The name is not an identity either: the live map carries two
 separate ``2 x Bandits`` events at once, and hiding by name would take out a boss nobody
-pointed at. The key is therefore ``(game_id, the cycle's start time)``.
+pointed at. The key is therefore ``(event_id, the cycle's start time)``, with ``game_id`` as
+the fallback for a payload that publishes no usable ``event_id`` (absent, empty, or the
+``"0"`` this feed writes where it has no value).
+
+**Why ``event_id`` and not ``game_id``** (the mistake this shipped with, found on 2026-10-23
+during the Halloween event). ``game_id`` is the entry's **position in the payload**, not an
+id, and the payload is a list that is rebuilt all the time: one fetch apart, a
+``3 x Six-Armed Bandit`` spawn was inserted at position 8 and every spawn after it slid one
+place - ``6 x Bandits`` (``event_id`` 573048, start 1792717860) moved from ``game_id`` 14 to
+15, while ``game_id`` 14 became ``4 x Bandits``. Since the dismissal is stored as a key, the
+slide either lost the tick (the hidden boss came back) or, worse, handed it to a different
+boss of the same family (``4 x Bandits`` vanished, nothing was pointed at it). The player's
+report was "打完同類boss 後點選 checkbox，列表不斷刷新", and this is exactly that: rows
+changed on every fetch. ``event_id`` stayed 573048 through all of it; a respawned boss is
+expected to carry a new one (not live verified, which is why the key keeps the cycle's
+``start_time`` as well).
 
 **Why the next cycle shows it again.** Two independent mechanisms, because this is the part
 the player asked for explicitly:
@@ -675,7 +690,7 @@ shown" is a test rather than a race.
 ```text
 Block            { x, y }
 Bearing          { dx, dy }        -> blocks, horizontal, vertical, describe(style)
-BossEvent        { game_id, name, amount, blocks[], start, end, boss_num, event_type, title }
+BossEvent        { game_id, event_id, name, amount, blocks[], start, end, boss_num, event_type, title }
 Sighting         { event, block }                       # one place, one boss
 WhitelistEntry   { block, radius, label }               # contains(block)
 Settings         { user_id, radius_blocks, whitelist_mode, whitelist[], ... }

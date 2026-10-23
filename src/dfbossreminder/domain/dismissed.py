@@ -26,8 +26,10 @@ from __future__ import annotations
 from collections.abc import Collection, KeysView
 from dataclasses import dataclass, field
 
-# What identifies one spawn: the game's entry id and the cycle's start time. Spelled out
-# here so the type is in one place rather than repeated in every signature.
+# What identifies one spawn: the spawn's own event id and the cycle's start time. Spelled
+# out here so the type is in one place rather than repeated in every signature - and note
+# that it is *not* the boss map's ``game_id``, which is only the entry's position in the
+# payload and moves whenever another spawn is inserted above it (see ``BossEvent.cycle_key``).
 Key = tuple[str, float]
 
 
