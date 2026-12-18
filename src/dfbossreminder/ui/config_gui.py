@@ -35,6 +35,7 @@ from ..domain.settings import (
     ANCHORS,
     COLOUR_KEYS,
     DEFAULT_COLOURS,
+    DEFAULT_MINIMAP,
     DIRECTION_STYLES,
     LANGUAGES,
     PRESENTATIONS,
@@ -179,9 +180,9 @@ def payload_from_form(form: dict) -> dict:
         "anchor": form.get("anchor"),
         "offset_x": _int(form.get("offset_x"), 14),
         "offset_y": _int(form.get("offset_y"), 14),
-        "minimap_left": _int(form.get("minimap_left"), 1060),
-        "minimap_top": _int(form.get("minimap_top"), 10),
-        "minimap_size": _int(form.get("minimap_size"), 215),
+        "minimap_left": _int(form.get("minimap_left"), DEFAULT_MINIMAP[0]),
+        "minimap_top": _int(form.get("minimap_top"), DEFAULT_MINIMAP[1]),
+        "minimap_size": _int(form.get("minimap_size"), DEFAULT_MINIMAP[2]),
         "minimap_gap": _int(form.get("minimap_gap"), 4),
         "direction_style": form.get("direction_style"),
         "poll_seconds": _float(form.get("poll_seconds"), 20.0),
@@ -672,5 +673,4 @@ def describe_round_trip(settings: Settings) -> dict:
     back, notes = normalized(payload)
     return {"form": form, "payload": payload, "settings": to_dict(back), "notes": notes,
             "stable": back == settings}
-
 

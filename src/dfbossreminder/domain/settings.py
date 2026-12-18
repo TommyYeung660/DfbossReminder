@@ -42,10 +42,11 @@ DEFAULT_BASE_URL = "https://www.dfprofiler.com"
 DEFAULT_WAYPOINT = ("Secronom Bunker", Block(1054, 987))
 
 # The region minimap's rectangle **in client coordinates**, at the 1280x720
-# presentation this project is built for: measured off a live client capture
-# (its "BUNKER" header at the top and its "1057 X 1017" readout at the bottom both
-# sit inside it), and matching the sibling project's independently measured value.
-DEFAULT_MINIMAP = (1060, 10, 215)
+# presentation this project is built for. Re-measured after the Unity 5 UI update
+# (2026-12-18): the map now runs (1082,49)-(1266,231), below a two-line area name.
+# (It was 1060, 10, 215 before the update.) The sibling DFLooterHelper's reminder
+# uses the same value.
+DEFAULT_MINIMAP = (1082, 49, 183)
 
 # Colours are ``#RRGGBB``. The list is bright green as asked; the default for a big
 # boss is the same green and exists so it *can* be separated, since the format

@@ -154,7 +154,7 @@ def test_the_default_theme_is_bright_green_text_with_no_backing() -> None:
 
 def test_the_default_minimap_rectangle_is_the_measured_one() -> None:
     settings = Settings()
-    assert (settings.minimap_left, settings.minimap_top, settings.minimap_size) == (1060, 10, 215)
+    assert (settings.minimap_left, settings.minimap_top, settings.minimap_size) == (1082, 49, 183)
     assert settings.anchor == "below-minimap"
 
 
